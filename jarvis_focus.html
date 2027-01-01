@@ -29,7 +29,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 </style>
 
 <section id="home" class="on"><h1>Jarvis Focus Lock</h1><p id="bank"></p>
- <select id="mins"><option value="15">15 minutes</option><option value="25" selected>25 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option></select>
+ <select id="mins"><option value="15">15 minutes</option><option value="25" selected>25 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option><option value="0">Never (no time limit)</option></select>
  <button id="go">Set focus zone</button><button id="link">Connect laptop</button><p id="code"></p></section>
 <section id="zone"><video id="cam" autoplay playsinline muted></video>
  <div id="stage"><div id="box"><div class="grid"></div><div></div><div class="w" style="transform:rotateX(90deg)"></div><div class="top">🔒</div></div></div>
@@ -50,14 +50,14 @@ function orient(e){if(e.beta==null)return;const r=Math.PI/180;down=Math.cos(e.be
 $('go').onclick=async()=>{const M=$('mins');if(!M.value)M.value='25';
  try{if(window.DeviceOrientationEvent?.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
  addEventListener('deviceorientation',orient);
- total=remain=$('mins').value*60;chances=3;earned=0;manual=paused=down=false;$('pause').textContent='Pause';show('zone');
+ total=remain=$('mins').value*60||Infinity;chances=3;earned=0;manual=paused=down=false;$('pause').textContent='Pause';show('zone');
  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});if(state!=='zone')return s.getTracks().forEach(t=>t.stop());stream=s;$('cam').srcObject=s}
  catch(e){$('hint').textContent='Camera unavailable here. You can still put your phone face down to begin.'}};
 async function lockIn(){show('lock');try{wake=await navigator.wakeLock.request('screen')}catch(e){}}
 $('manual').onclick=()=>{manual=true;lockIn()};
 function finish(ok){bank+=earned;try{localStorage.setItem('jxCredits',bank)}catch(e){}wake?.release().catch(()=>{});
- $('title').textContent=ok?'Session complete':'Session ended';$('sum').textContent=`Focused ${Math.floor((total-remain)/60)} min and earned ${earned.toFixed(1)} credits.`;show('done')}
-function broke(){if(--chances<=0)return finish(false);show('warn');navigator.vibrate?.(300)}
+ $('title').textContent=ok?'Session complete':'Session ended';$('sum').textContent=`Focused ${Math.floor(earned+.001)} min and earned ${earned.toFixed(1)} credits.`;show('done')}
+function broke(){if(--chances<=0&&!topic)return finish(false);chances=Math.max(0,chances);show('warn');navigator.vibrate?.(300)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='run'&&!paused)broke()});
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};
 $('end').onclick=()=>finish(false);
@@ -69,9 +69,9 @@ setInterval(()=>{const now=Date.now(),dt=(now-last)/1000,age=(now-since)/1000;la
  if(state==='lock'){$('r1').style.setProperty('--p',age/3*100);if(!manual&&!down)show('zone');else if(age>=3)show('run')}
  if(state==='run'){if(!manual&&!paused&&!down&&age>1)return broke();
   if(!paused){const step=Math.min(dt,remain);remain-=step;earned+=step/60}
-  const s=Math.ceil(remain);$('time').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');$('cr').textContent=(bank+earned).toFixed(2);if(remain<=0)finish(true)}
- if(state==='warn'){$('r2').style.setProperty('--p',100-age*10);$('left').textContent=chances+(chances>1?' chances':' chance')+' left. '+(manual?'Tap to resume.':'');
-  if(!manual&&down)show('run');else if(age>=10)finish(false)}
+  const s=remain===Infinity?Math.floor(earned*60):Math.ceil(remain);$('time').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');$('cr').textContent=(bank+earned).toFixed(2);if(remain<=0)finish(true)}
+ if(state==='warn'){$('r2').style.setProperty('--p',100-age*10);$('left').textContent=(topic?'Only your laptop can end this session. ':chances+(chances>1?' chances':' chance')+' left. ')+(manual?'Tap to resume.':'');
+  if(!manual&&down)show('run');else if(age>=10&&!topic)finish(false)}
 },200);
 let x=0,y=0,k=1,a=0,prev;const pts=new Map();
 function place(){$('box').style.transform=`translate(${x}px,${y}px) rotateX(55deg) rotateZ(${a}rad) scale(${k})`}
@@ -89,8 +89,9 @@ function bus(topic,onMsg,onUp,onDown){let client,dead=false;
 let topic='',code='',link;
 try{code=localStorage.getItem('jxCode')||''}catch(e){}
 if(!code){code=[...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16).padStart(2,'0')).join('');try{localStorage.setItem('jxCode',code)}catch(e){}}
-function report(){link?.send(topic+'-s',{state,remain,paused,chances})}
-const plain=show;show=s=>{plain(s);report()};
+function report(){link?.send(topic+'-s',{state,remain:remain===Infinity?-1:remain,spent:earned*60,paused,chances})}
+const plain=show;show=s=>{plain(s);$('pause').hidden=$('end').hidden=!!topic;report()};
+setInterval(()=>{if(['zone','lock','run','warn'].includes(state))report()},5000);
 async function awake(){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}
 $('link').onclick=async()=>{try{await window.DeviceOrientationEvent?.requestPermission?.()}catch(e){}
  addEventListener('deviceorientation',orient);awake();if(topic)return;topic='jxfocus-'+code;
@@ -98,7 +99,10 @@ $('link').onclick=async()=>{try{await window.DeviceOrientationEvent?.requestPerm
  $('code').textContent='Connecting…';
  link=bus(topic+'-c',m=>{
   const idle=state==='home'||state==='done';
-  if(m.cmd==='start'&&idle){$('mins').value=m.mins;$('go').onclick()}
+  if(m.mins!=null&&(m.cmd==='mins'||m.cmd==='start')){const S=$('mins'),v=String(m.mins);if(![...S.options].some(o=>o.value===v))S.add(new Option(v+' minutes',v));S.value=v;
+   // a new length also applies to a session that is already under way
+   if(!idle){total=m.mins*60||Infinity;remain=Math.max(0,total-earned*60)}}
+  if(m.cmd==='start'&&idle)$('go').onclick()
   else if((m.cmd==='pause'&&!paused||m.cmd==='resume'&&paused)&&state==='run'){$('pause').onclick()}
   else if(m.cmd==='end'&&!idle){state==='run'||state==='warn'?finish(false):show('home')}
   report()},()=>{$('code').textContent='Connected. Pairing code: '+code+'. Keep this page open.';report()},()=>{$('code').textContent='Connection lost, retrying… Pairing code: '+code})};
