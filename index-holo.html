@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jarvis Holo Desk</title>
+<body style="margin:0;background:#010a12">
+<button id="go" style="position:fixed;inset:35% 15%;border-radius:20px;font:600 22px system-ui">Start holo desk</button>
+<style>
+#holo{position:fixed;inset:0;z-index:100001;display:none;overflow:hidden;background:#010a12;color:#bff4ff;font:13px system-ui;touch-action:none}
+#holo.on{display:block}
+#holo>video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.7)}
+.hp{position:absolute;width:240px;border:1px solid #42dfff;border-radius:10px;background:#04324a88;box-shadow:0 0 22px #20cfff66,inset 0 0 18px #20cfff33;padding:8px;cursor:grab;user-select:none}
+.hp canvas,.hp video{width:100%;height:140px;display:block}
+.hp b{display:block;margin-bottom:5px}
+#hdock{position:absolute;bottom:14px;left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#hdock button{background:#04324acc;color:#bff4ff;border:1px solid #42dfff;border-radius:10px;padding:14px 18px}
+.hcur{position:absolute;width:22px;height:22px;margin:-11px;border:2px solid #7df7ff;border-radius:50%;pointer-events:none;display:none;z-index:99}
+#hmsg{position:absolute;top:8px;left:0;right:0;text-align:center}
+</style>
+<div id="holo"><video autoplay muted playsinline></video><div id="hmsg"></div><div id="hdock"></div><div class="hcur"></div><div class="hcur"></div></div>
+<script>
+(()=>{
+const H=document.getElementById('holo'),V=H.querySelector('video'),msg=document.getElementById('hmsg'),cur=H.querySelectorAll('.hcur'),dock=document.getElementById('hdock');
+const panels={};let on=false,stream,tracker,z=1,two=null;const hold=[null,null];
+function put(p){p.el.style.transform=`translate(${p.x}px,${p.y}px) scale(${p.s})`}
+function panel(name,html,fx,fy){const el=document.createElement('div');el.className='hp';el.innerHTML=`<b>${name}</b>${html}`;H.appendChild(el);const p={el,x:fx*(innerWidth-160),y:fy*(innerHeight-280)+40,s:1};panels[name]=p;put(p);
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>el.hidden=!el.hidden;dock.appendChild(b)}
+panel('Core','<canvas width="220" height="140"></canvas>',.5,0);
+panel('Globe','<canvas width="220" height="140"></canvas>',0,.15);
+panel('Clock','<div style="font-size:34px"></div><div></div>',1,.1);
+panel('Tasks','<div></div>',0,.75);
+panel('Media','<video controls loop></video><input type="file" accept="video/*,image/*">',1,.7);
+const media=panels.Media.el;media.querySelector('input').onchange=e=>{const f=e.target.files[0],v=media.querySelector('video');if(!f)return;const u=URL.createObjectURL(f);if(f.type.startsWith('image')){v.poster=u;v.removeAttribute('src');v.load()}else{v.src=u;v.play()}};
+const exit=document.createElement('button');exit.textContent='Back to HUD';exit.onclick=()=>close();dock.appendChild(exit);
+function grab(i,x,y){let el=document.elementFromPoint(x,y);const b=el?.closest('#hdock button');if(b){b.click();return}el=el?.closest('.hp');const p=Object.values(panels).find(p=>p.el===el);if(!p)return;el.style.zIndex=++z;hold[i]={p,dx:x-p.x,dy:y-p.y}}
+function move(i,x,y){const g=hold[i];if(!g)return;g.p.x=x-g.dx;g.p.y=y-g.dy;put(g.p)}
+H.addEventListener('pointerdown',e=>{if(!e.target.closest('button,input,video'))grab(0,e.clientX,e.clientY)});
+H.addEventListener('pointermove',e=>move(0,e.clientX,e.clientY));H.addEventListener('pointerup',()=>hold[0]=null);
+H.addEventListener('wheel',e=>{const p=Object.values(panels).find(p=>p.el===e.target.closest('.hp'));if(p){p.s=Math.min(2.5,Math.max(.5,p.s-e.deltaY/800));put(p)}});
+const pinch=[false,false],dwell=[null,null];let gone=false,apart=null,prevGap=null,clapAt=0,near=0;
+function clap(x,y){clapAt=performance.now();gone=!gone;hold[0]=hold[1]=null;two=null;
+ Object.values(panels).forEach(p=>{const el=p.el;el.style.transition='transform .55s ease-in,opacity .55s';
+  if(gone){el.style.transform=`translate(${x-el.offsetWidth/2}px,${y-el.offsetHeight/2}px) scale(.02)`;el.style.opacity=0;el.style.pointerEvents='none'}
+  else{el.hidden=false;put(p);el.style.opacity=1;el.style.pointerEvents=''}
+  setTimeout(()=>el.style.transition='',600)});
+ msg.textContent=gone?'Cleared. Bring your hands together, then spread them to bring everything back.':HELP}
+const HELP='Point and hold to select. Hold still to drop. Pinch with both hands to zoom. Clap to clear.';
+// index finger: rest on something to select it, then rest again to drop it
+function point(i,x,y,now){let d=dwell[i];if(!d||Math.hypot(x-d.x,y-d.y)>28){dwell[i]={x,y,t:now,done:false};return 0}
+ const need=hold[i]?1100:650,f=d.done?0:Math.min(1,(now-d.t)/need);
+ if(f===1){d.done=true;if(hold[i]){hold[i].p.el.style.outline='';hold[i]=null}else if(!gone){grab(i,x,y);if(hold[i])hold[i].p.el.style.outline='2px solid #fff'}return 0}return f}
+function hands(r){const list=r.multiHandLandmarks||[],vw=V.videoWidth,vh=V.videoHeight,k=Math.max(innerWidth/vw,innerHeight/vh),now=performance.now(),pos=[],palm=[];
+ const map=q=>[innerWidth/2+(.5-q.x)*vw*k,innerHeight/2+(q.y-.5)*vh*k];
+ list.slice(0,2).forEach((h,i)=>{palm[i]={at:map(h[9]),size:Math.hypot(h[0].x-h[9].x,(h[0].y-h[9].y)*vh/vw)*vw*k}});
+ // clap: palms start apart and meet quickly (one hand often drops out of view on contact)
+ if(palm[0]&&palm[1]){const [a,b]=palm,gap=Math.hypot(a.at[0]-b.at[0],a.at[1]-b.at[1])/((a.size+b.size)/2),mid=[(a.at[0]+b.at[0])/2,(a.at[1]+b.at[1])/2];
+  // once cleared, hands close together and then spread wide brings everything back
+  if(gone){apart=null;if(gap<2)near=now;else if(gap>4&&now-near<1500&&now-clapAt>800){clap(...mid);near=0}}
+  else if(gap>3)apart={t:now};const closing=prevGap!==null&&gap<prevGap;prevGap={v:gap}.v;
+  if(apart&&now-apart.t<600&&!pinch[0]&&!pinch[1]){if(gap<1.4&&now-clapAt>1000){clap(...mid);apart=null}else if(closing&&gap<2.2)apart.mid=mid}}
+ else{if(apart?.mid&&list.length===1&&now-apart.t<600&&now-clapAt>1000){clap(...apart.mid);apart=null}prevGap=null}
+ [0,1].forEach(i=>{const h=list[i],c=cur[i];if(!h){c.style.display='none';pinch[i]=false;hold[i]&&(hold[i].p.el.style.outline='');hold[i]=null;dwell[i]=null;return}
+  const [x,y]=map(h[8]),size=Math.hypot(h[0].x-h[9].x,h[0].y-h[9].y),d=Math.hypot(h[4].x-h[8].x,h[4].y-h[8].y),down=d<size*(pinch[i]?.5:.32);
+  c.style.display='block';c.style.left=x+'px';c.style.top=y+'px';pos[i]=[x,y];pinch[i]=down;
+  if(down&&!hold[i]&&!gone)grab(i,x,y);
+  const f=point(i,x,y,now);c.style.background=f?`conic-gradient(#7df7ff ${f*360}deg,transparent 0)`:down?'#5fe3ff88':'';
+  if(!gone)move(i,x,y)});
+ // both hands pinching: spread apart to zoom the held panel
+ const g=hold[0]||hold[1];if(!gone&&pinch[0]&&pinch[1]&&g&&pos[0]&&pos[1]){const d=Math.hypot(pos[0][0]-pos[1][0],pos[0][1]-pos[1][1]);if(!two)two={d,s:g.p.s,p:g.p};two.p.s=Math.min(3,Math.max(.4,two.s*d/two.d));put(two.p);hold[hold[0]===g?1:0]=null}else two=null}
+const lib=()=>window.Hands?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});
+async function open(){if(on)return;on=true;H.classList.add('on');if(document.body.classList.contains('hands-on'))document.getElementById('handControlBtn')?.click();
+ msg.textContent='Welcome. Starting camera…';draw();
+ try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:1280,height:720}});if(!on)return s.getTracks().forEach(t=>t.stop());stream=s;V.srcObject=s;await V.play();await lib();
+  tracker=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});tracker.setOptions({maxNumHands:2,modelComplexity:0});tracker.onResults(hands);
+  msg.textContent=HELP;
+  while(on&&tracker){await tracker.send({image:V});await new Promise(requestAnimationFrame)}}
+ catch(e){msg.textContent='Camera or hand tracking unavailable. You can drag with the mouse and scroll to resize.'}}
+function close(){on=false;H.classList.remove('on');stream?.getTracks().forEach(t=>t.stop());stream=null;tracker?.close();tracker=null;media.querySelector('video').pause()}
+function draw(){if(!on)return;const t=performance.now()/1000,[a,b]=['Core','Globe'].map(n=>panels[n].el.querySelector('canvas').getContext('2d'));
+ a.clearRect(0,0,220,140);for(let i=0;i<5;i++){a.beginPath();a.arc(110,70,62-i*11,t*(i%2?-1:1)+i,t*(i%2?-1:1)+i+4.2);a.strokeStyle='#49e4ff';a.lineWidth=i%2?2:5;a.stroke()}
+ b.clearRect(0,0,220,140);b.fillStyle='#7feaff';for(let i=0;i<300;i++){const la=Math.asin(1-2*(i+.5)/300),lo=i*2.4+t*.6;b.globalAlpha=Math.cos(lo)>0?1:.25;b.fillRect(110+62*Math.cos(la)*Math.sin(lo),70+62*Math.sin(la),2,2)}b.globalAlpha=1;
+ const c=panels.Clock.el.querySelectorAll('div'),n=new Date();c[0].textContent=n.toLocaleTimeString();c[1].textContent=n.toDateString();
+ let plans=[];try{plans=(JSON.parse(localStorage.getItem('jxLife'))?.plans||[]).filter(p=>p.d===n.toLocaleDateString('en-CA'))}catch(e){}
+ const td=panels.Tasks.el.querySelector('div'),text=plans.map(p=>p.t+' '+p.n).join('\n')||'No plans yet. Say: plan 6 pm gym';td.style.whiteSpace='pre-line';if(td.textContent!==text)td.textContent=text;
+ requestAnimationFrame(draw)}
+window.jxHolo={open,close,hands};
+// "look at my screen": send one screenshot plus the question to Gemini
+window.jxScreen=async(q,key)=>{
+ if(!key?.key||!(key.provider==='gemini'||key.key.startsWith('AIza')))return 'To read your screen, select a Gemini API key in my settings.';
+ let s;try{s=await navigator.mediaDevices.getDisplayMedia({video:true});const v=document.createElement('video');v.muted=true;v.srcObject=s;await v.play();await new Promise(r=>setTimeout(r,600));
+  const c=document.createElement('canvas'),k=Math.min(1,1600/v.videoWidth);c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${key.model||'gemini-flash-latest'}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key.key},body:JSON.stringify({contents:[{parts:[{text:q},{inline_data:{mime_type:'image/jpeg',data:c.toDataURL('image/jpeg',.85).split(',')[1]}}]}]})}),j=await res.json();
+  return j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||('I could not read it: '+(j.error?.message||'empty reply'))}
+ catch(e){return 'Screen capture did not start. Type "look at my screen" in the chat and choose a window.'}
+ finally{s?.getTracks().forEach(t=>t.stop())}};
+const log=window.jxLog;
+window.jxLog=m=>{const s=m.toLowerCase().replace(/^\s*(hey )?jarvis[, ]*/,'').replace(/[.!]$/,'').trim();
+ if(/^(start |open )?holo ?desk$/.test(s)){open();return 'Welcome. Holo desk online.'}
+ if(/^(close|stop|exit) holo ?desk$/.test(s)){close();return 'Holo desk closed.'}
+ return log?.(m)??null};
+})();
+</script>
+<style>.hp{width:150px!important;font-size:11px}.hp canvas,.hp video{height:90px!important}#hdock{bottom:calc(10px + env(safe-area-inset-bottom))!important}#hdock button{padding:10px!important}#hdock button:last-child{display:none}#hmsg{top:env(safe-area-inset-top)!important}</style>
+<script>go.onclick=()=>{go.remove();jxHolo.open()}</script>
