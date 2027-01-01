@@ -80,22 +80,28 @@ $('stage').onpointerdown=e=>{$('stage').setPointerCapture(e.pointerId);pts.set(e
 $('stage').onpointermove=e=>{const o=pts.get(e.pointerId);if(!o)return;pts.set(e.pointerId,[e.clientX,e.clientY]);const g=geo();
  if(g&&prev){k=Math.min(2.5,Math.max(.4,k*g[0]/prev[0]));a+=g[1]-prev[1]}else if(!g){x+=e.clientX-o[0];y+=e.clientY-o[1]}prev=g;place()};
 $('stage').onpointerup=$('stage').onpointercancel=e=>{pts.delete(e.pointerId);prev=null};
-// laptop remote: messages pass through ntfy.sh on a private random channel
-let topic='',code='';
+// laptop remote: messages pass through a public MQTT broker on a private random channel
+function bus(topic,onMsg,onUp,onDown){let client,dead=false;
+ const ready=new Promise((ok,no)=>{if(window.mqtt)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)}).then(()=>{if(dead)return;
+  client=mqtt.connect('wss://broker.emqx.io:8084/mqtt');client.on('connect',()=>client.subscribe(topic,e=>{if(!e)onUp?.()}));client.on('message',(t,p)=>{let m;try{m=JSON.parse(p.toString())}catch(_){return}onMsg(m)});client.on('error',()=>onDown?.());client.on('close',()=>{if(!dead)onDown?.()})});
+ ready.catch(()=>onDown?.());
+ return{send:(t,o)=>ready.then(()=>client?.publish(t,JSON.stringify(o))),close:()=>{dead=true;client?.end(true)}}}
+let topic='',code='',link;
 try{code=localStorage.getItem('jxCode')||''}catch(e){}
 if(!code){code=[...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16).padStart(2,'0')).join('');try{localStorage.setItem('jxCode',code)}catch(e){}}
-function report(){if(topic)fetch('https://ntfy.sh/'+topic+'-s',{method:'POST',body:JSON.stringify({state,remain,paused,chances})}).catch(()=>{})}
+function report(){link?.send(topic+'-s',{state,remain,paused,chances})}
 const plain=show;show=s=>{plain(s);report()};
 async function awake(){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}
 $('link').onclick=async()=>{try{await window.DeviceOrientationEvent?.requestPermission?.()}catch(e){}
  addEventListener('deviceorientation',orient);awake();if(topic)return;topic='jxfocus-'+code;
  $('code').textContent='Pairing code: '+code+'. Keep this page open.';
- new EventSource('https://ntfy.sh/'+topic+'-c/sse').onmessage=e=>{let m;try{m=JSON.parse(JSON.parse(e.data).message)}catch(_){return}
+ $('code').textContent='Connecting…';
+ link=bus(topic+'-c',m=>{
   const idle=state==='home'||state==='done';
   if(m.cmd==='start'&&idle){$('mins').value=m.mins;$('go').onclick()}
   else if((m.cmd==='pause'&&!paused||m.cmd==='resume'&&paused)&&state==='run'){$('pause').onclick()}
   else if(m.cmd==='end'&&!idle){state==='run'||state==='warn'?finish(false):show('home')}
-  report()};report()};
+  report()},()=>{$('code').textContent='Connected. Pairing code: '+code+'. Keep this page open.';report()},()=>{$('code').textContent='Connection lost, retrying… Pairing code: '+code})};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&topic)awake()});
 place();show('home');
 </script>
